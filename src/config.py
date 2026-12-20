@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     chunk_max_tokens: int = Field(default=500, gt=0)
     chunk_overlap_tokens: int = Field(default=80, ge=0)
     upload_delay_seconds: float = Field(default=1.0, ge=0.0)
-    gemini_model: str = Field(default="gemini-2.5-flash")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite")
 
     gist_id: str = Field(default="")
     gist_token: str = Field(default="")
