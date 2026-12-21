@@ -64,6 +64,7 @@ def main() -> int:
         contents=args.question,
         config=types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
+            temperature=0.2,
             tools=[
                 types.Tool(
                     file_search=types.FileSearch(file_search_store_names=[store_name])

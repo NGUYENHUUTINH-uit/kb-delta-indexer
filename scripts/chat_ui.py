@@ -452,12 +452,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     function formatInline(escaped) {
       // Inline code
       let out = escaped.replace(/`([^`]+)`/g, "<code>$1</code>");
-      // Markdown links [label](https://...)
-      out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      // Replace Markdown links with placeholders so bare-URL linkifier never touches hrefs
+      const links = [];
+      out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+        const idx = links.length;
+        if (label.includes("http")) {
+          links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+        } else {
+          links.push(
+            `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a> ` +
+            `(<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>)`
+          );
+        }
+        return `\u0000LINK_${idx}\u0000`;
+      });
       // Bold **text**
       out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-      // Bare URLs not already inside href="..."
+      // Bare URLs
       out = out.replace(/(^|[\s(>])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+      // Restore Markdown link placeholders
+      out = out.replace(/\u0000LINK_(\d+)\u0000/g, (_, idx) => links[Number(idx)]);
       return out;
     }
 
@@ -720,6 +734,7 @@ def make_handler(
                     contents=question,
                     config=types.GenerateContentConfig(
                         system_instruction=SYSTEM_PROMPT,
+                        temperature=0.2,
                         tools=[
                             types.Tool(
                                 file_search=types.FileSearch(file_search_store_names=[store_name])
