@@ -45,7 +45,7 @@ docker run --rm -e API_KEY=<your_gemini_api_key> kb-delta-indexer main.py
 
 Deployed as a **Railway Cron Service** built from `Dockerfile`, scheduled once daily (`0 2 * * *` UTC) running `python main.py`. On each execution, the job also updates `last_run_report.json` and appends `run_history.log` to a public GitHub Gist when `GIST_ID` and `GIST_TOKEN` are set.
 
-- **Daily job logs / last run artifact:** `<ADD_PUBLIC_GIST_URL_AFTER_DEPLOY>`
+- **Daily job logs / last run artifact:** [Daily Job Logs & Run History (GitHub Gist)](https://gist.github.com/NGUYENHUUTINH-uit/8e18f3b148e6c7fd1b38463f0860bc9f)
 
 ## Assistant Sanity Check
 
