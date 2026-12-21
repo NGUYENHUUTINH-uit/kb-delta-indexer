@@ -10,11 +10,14 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from typing import Any
+
 from google import genai
 from google.genai import types
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from src.config import load_settings
-from src.uploader import GeminiStoreUploader
+from src.uploader import GeminiStoreUploader, _is_retryable_error
 
 SYSTEM_PROMPT = """You are OptiBot, the customer-support bot for OptiSigns.com.
 
@@ -24,6 +27,37 @@ SYSTEM_PROMPT = """You are OptiBot, the customer-support bot for OptiSigns.com.
 • Cite up to 3 "Article URL:" lines per reply."""
 
 DEFAULT_QUESTION = "How do I add a YouTube video?"
+
+
+@retry(
+    retry=retry_if_exception(_is_retryable_error),
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=1, max=8),
+    reraise=True,
+)
+def generate_with_retry(
+    client: Any,
+    *,
+    model: str,
+    question: str,
+    store_name: str,
+    system_prompt: str = SYSTEM_PROMPT,
+    temperature: float = 0.2,
+) -> Any:
+    """Query Gemini File Search Store with automatic retries on transient errors."""
+    return client.models.generate_content(
+        model=model,
+        contents=question,
+        config=types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=temperature,
+            tools=[
+                types.Tool(
+                    file_search=types.FileSearch(file_search_store_names=[store_name])
+                )
+            ],
+        ),
+    )
 
 
 def main() -> int:
@@ -59,18 +93,11 @@ def main() -> int:
     print(f"Model: {settings.gemini_model}")
     print(f"Question: {args.question}\n")
 
-    response = client.models.generate_content(
+    response = generate_with_retry(
+        client,
         model=settings.gemini_model,
-        contents=args.question,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            temperature=0.2,
-            tools=[
-                types.Tool(
-                    file_search=types.FileSearch(file_search_store_names=[store_name])
-                )
-            ],
-        ),
+        question=args.question,
+        store_name=store_name,
     )
 
     print("=== Answer ===")

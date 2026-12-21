@@ -16,11 +16,12 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from google import genai
-from google.genai import types
 
-from scripts.query_assistant import DEFAULT_QUESTION, SYSTEM_PROMPT
+from scripts.query_assistant import DEFAULT_QUESTION, SYSTEM_PROMPT, generate_with_retry
 from src.config import load_settings
 from src.uploader import GeminiStoreUploader
+
+MAX_REQUEST_BYTES = 65536
 
 HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
@@ -659,11 +660,12 @@ def _extract_grounding_sources(response: Any) -> list[str]:
 
 def make_handler(
     *,
-    client: genai.Client,
+    client: Any,
     model: str,
     store_name: str,
     store_display_name: str,
     document_count: int,
+    api_key: str = "",
 ) -> type[BaseHTTPRequestHandler]:
     meta_payload = json.dumps(
         {
@@ -716,6 +718,20 @@ def make_handler(
 
             try:
                 content_len = int(self.headers.get("Content-Length", "0"))
+                if content_len < 0:
+                    raise ValueError("negative Content-Length")
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length header."})
+                return
+
+            if content_len > MAX_REQUEST_BYTES:
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"error": f"Payload exceeds {MAX_REQUEST_BYTES} bytes limit."},
+                )
+                return
+
+            try:
                 raw_body = self.rfile.read(content_len)
                 payload = json.loads(raw_body.decode("utf-8") or "{}")
             except (ValueError, UnicodeDecodeError):
@@ -729,24 +745,19 @@ def make_handler(
 
             started = time.monotonic()
             try:
-                response = client.models.generate_content(
+                response = generate_with_retry(
+                    client,
                     model=model,
-                    contents=question,
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        temperature=0.2,
-                        tools=[
-                            types.Tool(
-                                file_search=types.FileSearch(file_search_store_names=[store_name])
-                            )
-                        ],
-                    ),
+                    question=question,
+                    store_name=store_name,
                 )
                 latency_ms = int((time.monotonic() - started) * 1000)
                 answer = response.text or "(empty response)"
                 grounding_sources = _extract_grounding_sources(response)
             except Exception as exc:  # noqa: BLE001
                 message = f"{type(exc).__name__}: {exc}"
+                if api_key:
+                    message = message.replace(api_key, "***")
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
                     {"error": f"Query failed ({message[:240]})"},
@@ -802,6 +813,7 @@ def main() -> int:
         store_name=store_name,
         store_display_name=settings.store_display_name,
         document_count=document_count,
+        api_key=api_key,
     )
     server = ThreadingHTTPServer((args.host, args.port), handler_cls)
     print(
