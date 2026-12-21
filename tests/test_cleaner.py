@@ -57,6 +57,13 @@ def test_clean_html_keeps_legitimate_words_containing_ad_or_nav() -> None:
     assert "Adding your address and loading the header video completes setup." in md
 
 
+def test_clean_html_normalizes_non_breaking_spaces() -> None:
+    html = "<p>Step\u00a0one:\u00a0paste\u00a0URL.</p>"
+    md = clean_html_to_markdown(html)
+    assert "\u00a0" not in md
+    assert md == "Step one: paste URL."
+
+
 def test_build_article_markdown_prepends_url_and_hashes_deterministically() -> None:
     raw = RawArticle(
         article_id=360051014713,
@@ -74,7 +81,7 @@ def test_build_article_markdown_prepends_url_and_hashes_deterministically() -> N
     assert cleaned_a.content_hash == compute_content_hash(cleaned_a.markdown)
     assert f"Article URL: {raw.html_url}" in cleaned_a.markdown
     assert f"Source — Article URL: {raw.html_url}" in cleaned_a.markdown
-    assert "## Steps" in cleaned_a.markdown
+    assert "---\n\n## Steps" in cleaned_a.markdown
     assert "- Paste the link." in cleaned_a.markdown
     assert cleaned_a.estimated_chunks == 1
 

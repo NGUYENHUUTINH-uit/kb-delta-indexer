@@ -39,7 +39,7 @@ def test_scraper_includes_priority_article_skips_drafts_paginates_and_dedupes_sl
     )
 
     # Priority search
-    respx.get(f"{base}/api/v2/help_center/articles/search.json").mock(
+    search_route = respx.get(f"{base}/api/v2/help_center/articles/search.json").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -122,6 +122,8 @@ def test_scraper_includes_priority_article_skips_drafts_paginates_and_dedupes_sl
     assert ids == [360051014713, 1, 3]
     slugs = [a.slug for a in articles]
     assert slugs == ["how-to-use-youtube", "same-name-1", "same-name-3"]
+    assert search_route.call_count == 1
+    assert search_route.calls[0].request.url.params.get("locale") == "en-us"
 
 
 @respx.mock
@@ -171,3 +173,36 @@ def test_scraper_respects_max_articles_and_keeps_priority_id() -> None:
 
     assert len(articles) == 30
     assert articles[0].article_id == 360051014713
+
+
+@respx.mock
+def test_scraper_retries_on_transient_429_and_503(monkeypatch) -> None:
+    base = "https://support.example.com"
+    monkeypatch.setattr(ZendeskScraper._get_json.retry, "sleep", lambda _: None)
+
+    route = respx.get(f"{base}/api/v2/help_center/en-us/articles/360051014713.json").mock(
+        side_effect=[
+            httpx.Response(429, json={"error": "rate limited"}),
+            httpx.Response(503, json={"error": "unavailable"}),
+            httpx.Response(
+                200,
+                json={
+                    "article": {
+                        "id": 360051014713,
+                        "title": "YouTube Guide",
+                        "html_url": f"{base}/hc/en-us/articles/360051014713-YouTube-Guide",
+                        "updated_at": "2026-11-25T18:07:32Z",
+                        "draft": False,
+                        "body": "<p>Recovered</p>",
+                    }
+                },
+            ),
+        ]
+    )
+
+    with ZendeskScraper(base_url=base) as scraper:
+        article = scraper._fetch_article_by_id(360051014713)
+
+    assert article is not None
+    assert article.article_id == 360051014713
+    assert route.call_count == 3

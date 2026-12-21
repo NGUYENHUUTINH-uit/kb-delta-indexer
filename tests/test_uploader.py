@@ -101,8 +101,20 @@ def test_list_remote_documents_parses_metadata_and_display_name_fallback() -> No
     assert docs[1].content_hash == "bbb222"
 
 
-def test_sync_deletes_old_before_upload_and_tracks_files_and_chunks(tmp_path: Path) -> None:
+def test_sync_uploads_before_deleting_and_tracks_files_chunks_and_slugs(tmp_path: Path) -> None:
     client = _mock_client()
+    call_order: list[str] = []
+
+    def _record_upload(*args, **kwargs):
+        call_order.append(f"upload:{kwargs['config'].display_name}")
+        return SimpleNamespace(done=False, error=None)
+
+    def _record_delete(*args, **kwargs):
+        call_order.append(f"delete:{kwargs['name']}")
+
+    client.file_search_stores.upload_to_file_search_store.side_effect = _record_upload
+    client.file_search_stores.documents.delete.side_effect = _record_delete
+
     uploader = GeminiStoreUploader(
         api_key="fake",
         chunk_max_tokens=500,
@@ -144,6 +156,12 @@ def test_sync_deletes_old_before_upload_and_tracks_files_and_chunks(tmp_path: Pa
     assert summary.files_uploaded == 2
     assert summary.chunks_embedded == 7
     assert summary.failed == 0
+    assert summary.changed_slugs == ["article-2", "article-1"]
+
+    # Replacement MUST upload BEFORE stale document is deleted
+    assert call_order[0].startswith("upload:article-2.md")
+    assert call_order[1] == "delete:fileSearchStores/kb/documents/old2"
+    assert call_order[2].startswith("upload:article-1.md")
 
     # Force-delete called for stale document
     client.file_search_stores.documents.delete.assert_called_once()
@@ -164,3 +182,59 @@ def test_sync_deletes_old_before_upload_and_tracks_files_and_chunks(tmp_path: Pa
     assert meta_map["article_id"] == "2"
     assert meta_map["content_hash"] == "h_new"
     client.operations.get.assert_called()
+
+
+def test_sync_keeps_old_doc_when_replacement_upload_fails(tmp_path: Path) -> None:
+    client = _mock_client()
+    client.file_search_stores.upload_to_file_search_store.side_effect = RuntimeError("boom")
+    uploader = GeminiStoreUploader(
+        api_key="fake",
+        upload_delay_seconds=0.0,
+        poll_interval_seconds=0.0,
+        client=client,
+        sleep_fn=lambda _: None,
+    )
+
+    updated_art = _article(2, "h_new", chunks=4)
+    path = tmp_path / updated_art.filename
+    path.write_text(updated_art.markdown, encoding="utf-8")
+    old_doc = RemoteDocInfo(
+        resource_name="fileSearchStores/kb/documents/old2",
+        article_id=2,
+        content_hash="h_old",
+        updated_at="2026-11-01T00:00:00Z",
+        display_name="article-2.md",
+    )
+
+    plan = DeltaPlan(added=[], updated=[(updated_art, [old_doc])], skipped=[])
+    summary = uploader.sync(plan, store_name="fileSearchStores/kb", file_paths={2: path})
+
+    assert summary.updated == 0
+    assert summary.failed == 1
+    assert summary.changed_slugs == []
+    assert len(summary.errors) == 1
+    client.file_search_stores.documents.delete.assert_not_called()
+
+
+def test_sync_records_operation_error_as_failure(tmp_path: Path) -> None:
+    client = _mock_client()
+    client.operations.get.return_value = SimpleNamespace(done=True, error="indexing failed")
+    uploader = GeminiStoreUploader(
+        api_key="fake",
+        upload_delay_seconds=0.0,
+        poll_interval_seconds=0.0,
+        client=client,
+        sleep_fn=lambda _: None,
+    )
+
+    added_art = _article(9, "h9", chunks=2)
+    path = tmp_path / added_art.filename
+    path.write_text(added_art.markdown, encoding="utf-8")
+
+    plan = DeltaPlan(added=[added_art], updated=[], skipped=[])
+    summary = uploader.sync(plan, store_name="fileSearchStores/kb", file_paths={9: path})
+
+    assert summary.added == 0
+    assert summary.failed == 1
+    assert summary.changed_slugs == []
+    assert "indexing failed" in summary.errors[0]
