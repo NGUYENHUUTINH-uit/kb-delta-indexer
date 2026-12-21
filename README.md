@@ -33,6 +33,9 @@ python main.py
 # Sanity-check query against the indexed store with the verbatim system prompt
 python scripts/query_assistant.py "How do I add a YouTube video?"
 
+# Launch local Web Playground connected to the Gemini File Search Store
+python scripts/chat_ui.py
+
 # Run unit tests
 pytest -v
 
@@ -49,7 +52,7 @@ Deployed as a **Railway Cron Service** built from `Dockerfile`, scheduled once d
 
 ## Assistant Sanity Check
 
-Configured in Google AI Studio / Gemini API with the verbatim support system prompt and attached File Search Store (`kb-support-store`).
+Verified via Gemini File Search API (`python scripts/chat_ui.py` & `scripts/query_assistant.py`) with the verbatim system prompt attached to `kb-support-store`.
 
 Prompt tested: **`How do I add a YouTube video?`**
 
