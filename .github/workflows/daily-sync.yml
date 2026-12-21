@@ -1,0 +1,69 @@
+name: Daily KB Delta Sync
+
+on:
+  schedule:
+    # Runs once daily at 10:00 UTC (17:00 GMT+7)
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-kb-delta-sync
+  cancel-in-progress: false
+
+jobs:
+  daily-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: |
+          pip install -r requirements-dev.txt
+          python -m pytest -v
+
+      - name: Build Docker image
+        run: docker build -t kb-delta-indexer .
+
+      - name: Run daily delta sync in Docker
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          GIST_ID: ${{ secrets.GIST_ID }}
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/run_output"
+          docker run --rm \
+            -e API_KEY="$API_KEY" \
+            -e GIST_ID="$GIST_ID" \
+            -e GIST_TOKEN="$GIST_TOKEN" \
+            -v "$GITHUB_WORKSPACE/run_output:/app/data" \
+            kb-delta-indexer main.py
+
+      - name: Publish run summary
+        if: hashFiles('run_output/last_run_report.json') != ''
+        run: |
+          {
+            echo "## Last Run Report"
+            echo ""
+            echo '```json'
+            cat run_output/last_run_report.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload last run report artifact
+        if: hashFiles('run_output/last_run_report.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: last-run-report
+          path: run_output/last_run_report.json
+          retention-days: 30

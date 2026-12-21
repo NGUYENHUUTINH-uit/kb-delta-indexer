@@ -46,9 +46,10 @@ docker run --rm -e API_KEY=<your_gemini_api_key> kb-delta-indexer main.py
 
 ## Daily Job Deployment & Logs
 
-Deployed as a **Railway Cron Service** built from `Dockerfile`, scheduled once daily (`0 2 * * *` UTC) running `python main.py`. On each execution, the job also updates `last_run_report.json` and appends `run_history.log` to a public GitHub Gist when `GIST_ID` and `GIST_TOKEN` are set.
+Scheduled once daily (`0 10 * * *` UTC) via **GitHub Actions** (`.github/workflows/daily-sync.yml`), which runs unit tests, builds and executes the `Dockerfile` container (`docker run --rm -e API_KEY=... kb-delta-indexer main.py`), uploads `last_run_report.json` as a run artifact, and publishes logs to a public GitHub Gist.
 
-- **Daily job logs / last run artifact:** [Daily Job Logs & Run History (GitHub Gist)](https://gist.github.com/NGUYENHUUTINH-uit/8e18f3b148e6c7fd1b38463f0860bc9f)
+- **Daily job logs & artifacts (GitHub Actions):** [Daily Sync Workflow Runs](https://github.com/NGUYENHUUTINH-uit/kb-delta-indexer/actions/workflows/daily-sync.yml)
+- **Last run JSON & history (GitHub Gist):** [Daily Job Logs & Run History](https://gist.github.com/NGUYENHUUTINH-uit/8e18f3b148e6c7fd1b38463f0860bc9f)
 
 ## Assistant Sanity Check
 
