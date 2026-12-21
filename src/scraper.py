@@ -167,7 +167,10 @@ class ZendeskScraper:
     def _search_articles(self, query: str, per_page: int = 5) -> list[RawArticle]:
         url = f"{self.base_url}/api/v2/help_center/articles/search.json"
         try:
-            data = self._get_json(url, params={"query": query, "per_page": per_page})
+            data = self._get_json(
+                url,
+                params={"query": query, "per_page": per_page, "locale": self.locale},
+            )
         except httpx.HTTPStatusError as exc:
             logger.warning("Search query %r failed (%s), continuing.", query, exc.response.status_code)
             return []

@@ -212,7 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if summary.failed == 0:
         save_local_state(settings.local_state_path, cleaned_articles)
 
-    changed_slugs = [a.slug for a in plan.added] + [a.slug for a, _ in plan.updated]
+    changed_slugs = list(summary.changed_slugs)
     duration = time.monotonic() - started
     report = RunReport.create(
         mode="sync",

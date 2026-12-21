@@ -45,6 +45,7 @@ class UploadSummary:
     chunks_embedded: int = 0
     failed: int = 0
     errors: list[str] = field(default_factory=list)
+    changed_slugs: list[str] = field(default_factory=list)
 
 
 def _extract_metadata(doc: Any) -> tuple[int | None, str, str]:
@@ -106,11 +107,49 @@ class GeminiStoreUploader:
         self._client = client if client is not None else genai.Client(api_key=api_key)
         self._sleep = sleep_fn
 
+    @retry(
+        retry=retry_if_exception(_is_retryable_error),
+        stop=stop_after_attempt(4),
+        wait=wait_exponential(multiplier=1, min=1, max=16),
+        reraise=True,
+    )
+    def _list_stores(self) -> list[Any]:
+        return list(self._client.file_search_stores.list())
+
+    @retry(
+        retry=retry_if_exception(_is_retryable_error),
+        stop=stop_after_attempt(4),
+        wait=wait_exponential(multiplier=1, min=1, max=16),
+        reraise=True,
+    )
+    def _create_store(self, display_name: str) -> Any:
+        return self._client.file_search_stores.create(
+            config=types.CreateFileSearchStoreConfig(display_name=display_name)
+        )
+
+    @retry(
+        retry=retry_if_exception(_is_retryable_error),
+        stop=stop_after_attempt(4),
+        wait=wait_exponential(multiplier=1, min=1, max=16),
+        reraise=True,
+    )
+    def _list_documents_raw(self, store_name: str) -> list[Any]:
+        return list(self._client.file_search_stores.documents.list(parent=store_name))
+
+    @retry(
+        retry=retry_if_exception(_is_retryable_error),
+        stop=stop_after_attempt(4),
+        wait=wait_exponential(multiplier=1, min=1, max=16),
+        reraise=True,
+    )
+    def _get_operation(self, operation: Any) -> Any:
+        return self._client.operations.get(operation)
+
     def find_store(self, store_name: str = "", display_name: str = "") -> str | None:
         """Return an existing File Search Store resource name, or None if not found."""
         if store_name.strip():
             return store_name.strip()
-        for store in self._client.file_search_stores.list():
+        for store in self._list_stores():
             if getattr(store, "display_name", None) == display_name:
                 return str(store.name)
         return None
@@ -122,9 +161,7 @@ class GeminiStoreUploader:
             logger.info("Using existing File Search Store: %s", existing)
             return existing
 
-        store = self._client.file_search_stores.create(
-            config=types.CreateFileSearchStoreConfig(display_name=display_name)
-        )
+        store = self._create_store(display_name)
         created_name = str(store.name)
         logger.info(
             "Created new File Search Store: %s (display_name=%r)",
@@ -136,7 +173,7 @@ class GeminiStoreUploader:
     def list_remote_documents(self, store_name: str) -> list[RemoteDocInfo]:
         """List all indexed documents in the given store for stateless delta sync."""
         docs: list[RemoteDocInfo] = []
-        for doc in self._client.file_search_stores.documents.list(parent=store_name):
+        for doc in self._list_documents_raw(store_name):
             article_id, content_hash, updated_at = _extract_metadata(doc)
             if article_id is None:
                 logger.warning(
@@ -221,7 +258,7 @@ class GeminiStoreUploader:
                     f"Timed out waiting for indexing operation on {article.filename}"
                 )
             self._sleep(self.poll_interval_seconds)
-            operation = self._client.operations.get(operation)
+            operation = self._get_operation(operation)
 
         op_error = getattr(operation, "error", None)
         if op_error:
@@ -249,12 +286,23 @@ class GeminiStoreUploader:
             try:
                 if operations_run > 0 and self.upload_delay_seconds > 0:
                     self._sleep(self.upload_delay_seconds)
-                for old_doc in old_docs:
-                    self.delete_document(old_doc.resource_name)
+                # Upload replacement first so an upload error never deletes the existing doc.
                 self.upload_article(store_name, article, file_paths[article.article_id])
                 summary.updated += 1
                 summary.files_uploaded += 1
                 summary.chunks_embedded += article.estimated_chunks
+                summary.changed_slugs.append(article.slug)
+                for old_doc in old_docs:
+                    try:
+                        self.delete_document(old_doc.resource_name)
+                    except Exception as del_exc:  # noqa: BLE001
+                        logger.warning(
+                            "Uploaded replacement for %s but failed deleting stale doc %s "
+                            "(will be cleaned up on next run): %s",
+                            article.filename,
+                            old_doc.resource_name,
+                            del_exc,
+                        )
             except Exception as exc:  # noqa: BLE001
                 summary.failed += 1
                 summary.errors.append(f"update {article.filename}: {exc}")
@@ -269,6 +317,7 @@ class GeminiStoreUploader:
                 summary.added += 1
                 summary.files_uploaded += 1
                 summary.chunks_embedded += article.estimated_chunks
+                summary.changed_slugs.append(article.slug)
             except Exception as exc:  # noqa: BLE001
                 summary.failed += 1
                 summary.errors.append(f"add {article.filename}: {exc}")

@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     @property
     def resolved_api_key(self) -> str:
         """Return API_KEY if non-empty, otherwise fall back to GEMINI_API_KEY."""
-        return (self.api_key or self.gemini_api_key).strip()
+        return self.api_key.strip() or self.gemini_api_key.strip()
 
 
 def load_settings() -> Settings:

@@ -177,8 +177,8 @@ def clean_html_to_markdown(html: str) -> str:
     )
     markdown = converter.convert_soup(soup)
 
-    # Normalize line endings, strip trailing spaces, collapse excess blank lines
-    markdown = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    # Normalize line endings, non-breaking spaces, trailing spaces, excess blank lines
+    markdown = markdown.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ")
     lines = [line.rstrip() for line in markdown.split("\n")]
     normalized = "\n".join(lines)
     normalized = re.sub(r"\n{3,}", "\n\n", normalized).strip()
@@ -217,6 +217,7 @@ def build_article_markdown(
         f"Updated At: {article.updated_at}",
         "",
         "---",
+        "",
         "",
     ]
     footer_lines = [
